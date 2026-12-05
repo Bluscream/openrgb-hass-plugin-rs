@@ -1,127 +1,326 @@
-//! My OpenRGB plugin: one virtual LED strip and a small settings tab.
+//! OpenRGB plugin that makes every Home Assistant light an OpenRGB device. A Rust port of
+//! <https://github.com/Bluscream/openrgb-hass-plugin>.
+//!
+//! Threads: OpenRGB calls `load`/`ui`/`on_ui_event` on its GUI thread and device handlers from
+//! any thread; the WebSocket client runs on its own thread and reports through [`Events`].
+//! Lock order: `HassPlugin::client` is never taken while a client callback holds `State`, and
+//! the client is joined without holding `State`.
 
-use openrgb_plugin::ui::{Event, Form, Item, Update};
-use openrgb_plugin::{
-    Color, Device, DeviceHandler, DeviceSpec, DeviceType, Host, LogLevel, Plugin, PluginInfo,
-    ZoneSpec, export_plugin,
-};
-use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex, PoisonError};
+mod client;
+mod device;
+mod form;
+mod light;
+mod mapping;
+mod protocol;
+mod queue;
+mod settings;
 
-/// Stored in OpenRGB.json under the settings key from `PluginInfo`.
-#[derive(Default, Serialize, Deserialize)]
-struct Settings {
-    greeting: String,
+use client::{Client, Events, Status, Target};
+use device::LightDevice;
+use light::LightInfo;
+use mapping::MappingOptions;
+use openrgb_plugin::ui::{Event, Form, Update};
+use openrgb_plugin::{Host, LogLevel, Plugin, PluginInfo, export_plugin};
+use queue::CommandQueue;
+use settings::Settings;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+const SETTINGS_KEY: &str = "HassPlugin";
+
+fn log(host: &Host, level: LogLevel, message: &str) {
+    host.log(level, format!("[Home Assistant] {message}"));
 }
 
-/// Hears about colour changes made in OpenRGB (any thread, often).
-struct Strip {
-    host: Host,
+struct State {
+    host: Option<Host>,
+    settings: Settings,
+    lights: BTreeMap<String, LightInfo>,
+    devices: HashMap<String, LightDevice>,
+    status: Status,
+    status_text: String,
 }
 
-impl DeviceHandler for Strip {
-    fn on_colors(&self, colors: &[Color]) {
-        let first = colors.first().copied().unwrap_or_default();
-        self.host.log(
-            LogLevel::Debug,
-            format!("[My Plugin] LED 1 is now {first:?}"),
-        );
-    }
-}
-
-#[derive(Default)]
-struct MyPlugin {
-    state: Mutex<Option<(Host, Device)>>,
-}
-
-impl MyPlugin {
-    fn with_state(&self, f: impl FnOnce(&Host, &Device)) {
-        if let Some((host, device)) = self
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-        {
-            f(host, device);
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            host: None,
+            settings: Settings::default(),
+            lights: BTreeMap::new(),
+            devices: HashMap::new(),
+            status: Status::Stopped,
+            status_text: "Not connected".into(),
         }
     }
 }
 
-impl Plugin for MyPlugin {
+struct Shared {
+    state: Mutex<State>,
+    queue: Arc<CommandQueue>,
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl State {
+    fn options(&self) -> MappingOptions {
+        MappingOptions {
+            black_turns_off: self.settings.black_turns_off,
+        }
+    }
+
+    fn log(&self, level: LogLevel, message: &str) {
+        if let Some(host) = &self.host {
+            log(host, level, message);
+        }
+    }
+
+    /// Creates devices for shown lights that have none and drops those no longer shown.
+    fn sync_devices(&mut self, queue: &Arc<CommandQueue>) {
+        let Some(host) = self.host.clone() else {
+            return;
+        };
+        let (lights, settings) = (&self.lights, &self.settings);
+        self.devices.retain(|id, _| {
+            let keep = lights.get(id).is_some_and(|l| settings.is_shown(l));
+            if !keep {
+                queue.remove(id);
+            }
+            keep
+        });
+        let options = self.options();
+        for light in self.lights.values() {
+            if !self.settings.is_shown(light) || self.devices.contains_key(&light.entity_id) {
+                continue;
+            }
+            match LightDevice::create(&host, queue.clone(), light, options) {
+                Ok(device) => {
+                    self.devices.insert(light.entity_id.clone(), device);
+                }
+                Err(e) => log(&host, LogLevel::Error, &e.to_string()),
+            }
+        }
+        host.update_ui(&Update::rows(
+            form::LIGHTS,
+            form::light_rows(&self.settings, self.lights.values()),
+        ));
+    }
+}
+
+impl Events for Shared {
+    fn status(&self, status: Status, text: &str) {
+        let mut state = self.state();
+        state.status = status;
+        text.clone_into(&mut state.status_text);
+        let level = if status == Status::AuthFailed {
+            LogLevel::Error
+        } else {
+            LogLevel::Info
+        };
+        state.log(level, text);
+        if let Some(host) = &state.host {
+            host.update_ui(&Update::text(form::STATUS, text));
+        }
+    }
+
+    fn lights_loaded(&self, lights: Vec<LightInfo>) {
+        let mut state = self.state();
+        let mirror = state.settings.sync_from_hass;
+        state.lights = lights
+            .into_iter()
+            .map(|l| (l.entity_id.clone(), l))
+            .collect();
+        for (id, light) in &state.lights {
+            if let Some(device) = state.devices.get(id) {
+                device.apply_state(light, mirror); // after a reconnect
+            }
+        }
+        let count = state.lights.len();
+        state.log(
+            LogLevel::Info,
+            &format!("{count} lights found in Home Assistant"),
+        );
+        state.sync_devices(&self.queue);
+    }
+
+    fn light_changed(&self, light: LightInfo) {
+        let mut state = self.state();
+        if let Some(device) = state.devices.get(&light.entity_id) {
+            device.apply_state(&light, state.settings.sync_from_hass);
+        }
+        let is_new = state
+            .lights
+            .insert(light.entity_id.clone(), light)
+            .is_none();
+        if is_new {
+            state.sync_devices(&self.queue);
+        }
+    }
+
+    fn light_removed(&self, entity_id: &str) {
+        let mut state = self.state();
+        state.lights.remove(entity_id);
+        state.sync_devices(&self.queue);
+    }
+
+    fn service_failed(&self, entity_id: &str, message: &str) {
+        self.state()
+            .log(LogLevel::Warning, &format!("{entity_id}: {message}"));
+    }
+}
+
+struct HassPlugin {
+    shared: Arc<Shared>,
+    client: Mutex<Option<Client>>,
+}
+
+impl Default for HassPlugin {
+    fn default() -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                state: Mutex::new(State::default()),
+                queue: Arc::new(CommandQueue::new(Settings::default().min_interval_ms)),
+            }),
+            client: Mutex::new(None),
+        }
+    }
+}
+
+impl HassPlugin {
+    fn client(&self) -> MutexGuard<'_, Option<Client>> {
+        self.client.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// (Re)connects with the current settings, or stops when they are incomplete.
+    fn reconnect(&self, settings: &Settings) {
+        let client = self.client();
+        let Some(client) = client.as_ref() else {
+            return;
+        };
+        match settings.web_socket_url() {
+            Some(url) if settings.is_complete() => client.connect(Target {
+                url,
+                token: settings.access_token.clone(),
+            }),
+            _ => {
+                client.stop();
+                self.shared.state().log(
+                    LogLevel::Info,
+                    "Not configured: set the server URL and access token in the Home Assistant tab",
+                );
+            }
+        }
+    }
+
+    fn apply_settings(&self, settings: Settings) {
+        let reconnect = {
+            let mut state = self.shared.state();
+            let connection_changed = settings.server_url != state.settings.server_url
+                || settings.access_token != state.settings.access_token;
+            state.settings = settings;
+            if let Some(host) = &state.host
+                && let Err(e) = host.save_settings(&state.settings)
+            {
+                log(
+                    host,
+                    LogLevel::Error,
+                    &format!("Saving settings failed: {e}"),
+                );
+            }
+            self.shared
+                .queue
+                .set_min_interval(state.settings.min_interval_ms);
+            let options = state.options();
+            for device in state.devices.values() {
+                device.set_options(options);
+            }
+            let reconnect = connection_changed || state.status != Status::Connected;
+            if !reconnect {
+                state.sync_devices(&self.shared.queue);
+            }
+            reconnect.then(|| state.settings.clone())
+        };
+        if let Some(settings) = reconnect {
+            self.reconnect(&settings);
+        }
+    }
+
+    fn toggle_light(&self, event: &Event, mut settings: Settings) -> Settings {
+        if let (Some(key), Some(checked)) = (event.key.as_deref(), event.checked)
+            && let Some(light) = self.shared.state().lights.get(key)
+        {
+            settings.set_shown(light, checked);
+        }
+        settings
+    }
+}
+
+impl Plugin for HassPlugin {
     fn info(&self) -> PluginInfo {
         PluginInfo {
-            description: "An OpenRGB plugin written in Rust".into(),
+            description: "Makes every Home Assistant light an OpenRGB device".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            ..PluginInfo::new("MyPlugin", "My Plugin")
+            url: "https://github.com/Bluscream/openrgb-hass-plugin-rs".into(),
+            ..PluginInfo::new(SETTINGS_KEY, "Home Assistant")
         }
     }
 
     fn load(&self, host: Host) {
-        let spec = DeviceSpec {
-            name: "My Strip".into(),
-            vendor: "My Plugin".into(),
-            serial: "my-plugin-strip".into(), // keep stable: profiles find devices by it
-            device_type: DeviceType::Ledstrip,
-            zones: vec![ZoneSpec::linear("Strip", 8)],
-            ..DeviceSpec::default()
-        };
-        match host.create_device(&spec, Arc::new(Strip { host: host.clone() })) {
-            Ok(device) => {
-                *self.state.lock().unwrap_or_else(PoisonError::into_inner) = Some((host, device));
-            }
-            Err(e) => host.log(LogLevel::Error, format!("[My Plugin] {e}")),
+        let settings = host
+            .settings::<Settings>()
+            .unwrap_or_else(|e| {
+                log(&host, LogLevel::Warning, &format!("Settings reset: {e}"));
+                Settings::default()
+            })
+            .normalized();
+        self.shared.queue.set_min_interval(settings.min_interval_ms);
+        {
+            let mut state = self.shared.state();
+            state.host = Some(host.clone());
+            state.settings = settings.clone();
         }
+        let events: Arc<dyn Events> = self.shared.clone();
+        match Client::spawn(events, self.shared.queue.clone()) {
+            Ok(client) => *self.client() = Some(client),
+            Err(e) => log(&host, LogLevel::Error, &format!("Cannot start: {e}")),
+        }
+        self.reconnect(&settings);
     }
 
     fn unload(&self) {
-        // Dropping the device removes it from OpenRGB.
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        // Joined outside the state lock: the client thread may be waiting for it.
+        let client = self.client().take();
+        drop(client);
+        let mut state = self.shared.state();
+        state.devices.clear(); // dropping a device removes it from OpenRGB
+        state.lights.clear();
+        self.shared.queue.clear();
     }
 
     fn ui(&self) -> Option<Form> {
-        let mut greeting = String::new();
-        self.with_state(|host, _| {
-            greeting = host.settings::<Settings>().unwrap_or_default().greeting;
-        });
-        Some(Form {
-            items: vec![
-                Item::Text {
-                    id: "greeting".into(),
-                    label: "Greeting".into(),
-                    value: greeting,
-                    placeholder: "Hello".into(),
-                    tooltip: String::new(),
-                },
-                Item::Button {
-                    id: "save".into(),
-                    label: "Save".into(),
-                },
-                Item::Label {
-                    id: "status".into(),
-                    text: String::new(),
-                },
-            ],
-        })
+        let state = self.shared.state();
+        Some(form::build(
+            &state.settings,
+            &state.status_text,
+            state.lights.values(),
+        ))
     }
 
     fn on_ui_event(&self, event: Event) {
-        if event.id != "save" {
-            return;
+        let mut settings = self.shared.state().settings.clone();
+        match event.id.as_str() {
+            form::SAVE => {
+                form::apply_inputs(&mut settings, &event);
+                self.apply_settings(settings);
+            }
+            // Only the visibility changes; unsaved edits to the connection fields stay unsaved.
+            form::LIGHTS => self.apply_settings(self.toggle_light(&event, settings)),
+            _ => {}
         }
-        let settings = Settings {
-            greeting: event.text("greeting").unwrap_or_default().to_owned(),
-        };
-        self.with_state(|host, _| {
-            let status = match host.save_settings(&settings) {
-                Ok(()) => format!("Saved: {}", settings.greeting),
-                Err(e) => format!("Not saved: {e}"),
-            };
-            host.update_ui(&Update::text("status", status));
-        });
     }
 }
 
-export_plugin!(MyPlugin::default());
+export_plugin!(HassPlugin::default());

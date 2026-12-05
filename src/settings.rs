@@ -1,0 +1,274 @@
+//! Persisted settings, stored in `OpenRGB.json` under `HassPlugin` with the same field names as
+//! the C++ plugin, so an existing configuration carries over.
+
+use crate::light::LightInfo;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use url::Url;
+
+pub const MIN_INTERVAL_FLOOR_MS: i64 = 50;
+pub const MIN_INTERVAL_CEILING_MS: i64 = 10_000;
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub server_url: String,
+    /// Long-lived access token.
+    pub access_token: String,
+    /// Per-light minimum time between commands.
+    pub min_interval_ms: i64,
+    /// Mirror changes made in Home Assistant into OpenRGB.
+    pub sync_from_hass: bool,
+    /// Black = `turn_off`, otherwise the dimmest "on" state.
+    pub black_turns_off: bool,
+    /// Lights the user hid.
+    pub excluded: BTreeSet<String>,
+    /// Hidden-by-default lights the user chose to show.
+    pub included: BTreeSet<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            server_url: "http://homeassistant.local:8123".into(),
+            access_token: String::new(),
+            min_interval_ms: 500,
+            sync_from_hass: true,
+            black_turns_off: true,
+            excluded: BTreeSet::new(),
+            included: BTreeSet::new(),
+        }
+    }
+}
+
+// Hand-written so the access token never ends up in a log line.
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Settings")
+            .field("server_url", &self.server_url)
+            .field("access_token", &"<redacted>")
+            .field("min_interval_ms", &self.min_interval_ms)
+            .field("sync_from_hass", &self.sync_from_hass)
+            .field("black_turns_off", &self.black_turns_off)
+            .field("excluded", &self.excluded)
+            .field("included", &self.included)
+            .finish()
+    }
+}
+
+/// Clamps a command interval to the supported range.
+pub fn clamp_interval(ms: i64) -> u64 {
+    // The clamp makes the value positive, so the conversion cannot fail.
+    u64::try_from(ms.clamp(MIN_INTERVAL_FLOOR_MS, MIN_INTERVAL_CEILING_MS)).unwrap_or(500)
+}
+
+impl Settings {
+    /// Trims strings, clamps the interval and drops empty entity ids, like the C++ `fromJson`.
+    #[must_use]
+    pub fn normalized(mut self) -> Self {
+        self.server_url = self.server_url.trim().to_owned();
+        self.access_token = self.access_token.trim().to_owned();
+        self.min_interval_ms = self
+            .min_interval_ms
+            .clamp(MIN_INTERVAL_FLOOR_MS, MIN_INTERVAL_CEILING_MS);
+        self.excluded.retain(|e| !e.is_empty());
+        self.included.retain(|e| !e.is_empty());
+        self
+    }
+
+    /// `ws://host:port/api/websocket` (`wss://` for https), or `None` if the URL is unusable.
+    pub fn web_socket_url(&self) -> Option<Url> {
+        let mut url = Url::parse(self.server_url.trim()).ok()?;
+        if url.host_str().is_none_or(str::is_empty) {
+            return None;
+        }
+        let scheme = match url.scheme() {
+            "https" | "wss" => "wss",
+            "http" | "ws" => "ws",
+            _ => return None,
+        };
+        url.set_scheme(scheme).ok()?;
+        let path = format!("{}/api/websocket", url.path().trim_end_matches('/'));
+        url.set_path(&path);
+        url.set_query(None);
+        url.set_fragment(None);
+        Some(url)
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.web_socket_url().is_some() && !self.access_token.is_empty()
+    }
+
+    /// Light groups (they repeat their member lights) and lights HA's OpenRGB integration made
+    /// from OpenRGB devices (they would loop) start hidden.
+    pub fn hidden_by_default(light: &LightInfo) -> bool {
+        light.is_group || light.is_openrgb_loop()
+    }
+
+    pub fn is_shown(&self, light: &LightInfo) -> bool {
+        if self.excluded.contains(&light.entity_id) {
+            return false;
+        }
+        !Self::hidden_by_default(light) || self.included.contains(&light.entity_id)
+    }
+
+    pub fn set_shown(&mut self, light: &LightInfo, shown: bool) {
+        self.excluded.remove(&light.entity_id);
+        self.included.remove(&light.entity_id);
+        let hidden = Self::hidden_by_default(light);
+        if shown && hidden {
+            self.included.insert(light.entity_id.clone());
+        } else if !shown && !hidden {
+            self.excluded.insert(light.entity_id.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn from(value: serde_json::Value) -> Settings {
+        serde_json::from_value::<Settings>(value)
+            .unwrap()
+            .normalized()
+    }
+
+    fn light(id: &str) -> LightInfo {
+        LightInfo {
+            entity_id: id.into(),
+            ..LightInfo::default()
+        }
+    }
+
+    #[test]
+    fn round_trip_with_cpp_field_names() {
+        let s = Settings {
+            server_url: "http://192.168.2.4:8123".into(),
+            access_token: "abc".into(),
+            min_interval_ms: 750,
+            sync_from_hass: false,
+            black_turns_off: false,
+            excluded: ["light.b".into(), "light.a".into()].into(),
+            included: ["light.group".into()].into(),
+        };
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(
+            json,
+            json!({"server_url": "http://192.168.2.4:8123", "access_token": "abc",
+                   "min_interval_ms": 750, "sync_from_hass": false, "black_turns_off": false,
+                   "excluded": ["light.a", "light.b"], "included": ["light.group"]})
+        );
+        assert_eq!(from(json), s);
+    }
+
+    #[test]
+    fn defaults_from_empty_json() {
+        let s = from(json!({}));
+        assert_eq!(s.min_interval_ms, 500);
+        assert!(s.sync_from_hass && s.black_turns_off);
+        assert!(s.excluded.is_empty() && s.included.is_empty());
+        assert!(!s.is_complete(), "no token");
+    }
+
+    #[test]
+    fn normalizes_like_the_cpp_plugin() {
+        let s = from(
+            json!({"server_url": " http://ha:8123 ", "access_token": " t ",
+                            "excluded": ["", "light.a"]}),
+        );
+        assert_eq!(s.server_url, "http://ha:8123");
+        assert_eq!(s.access_token, "t");
+        assert_eq!(s.excluded, ["light.a".to_owned()].into());
+        assert!(s.is_complete());
+    }
+
+    #[test]
+    fn clamps_interval() {
+        assert_eq!(from(json!({"min_interval_ms": 1})).min_interval_ms, 50);
+        assert_eq!(
+            from(json!({"min_interval_ms": 999_999})).min_interval_ms,
+            10_000
+        );
+        assert_eq!(clamp_interval(-5), 50);
+    }
+
+    #[test]
+    fn debug_hides_the_token() {
+        let s = Settings {
+            access_token: "secret-token".into(),
+            ..Settings::default()
+        };
+        assert!(!format!("{s:?}").contains("secret-token"));
+    }
+
+    #[test]
+    fn default_visibility() {
+        let plain = light("light.plain");
+        let group = LightInfo {
+            is_group: true,
+            ..light("light.group")
+        };
+        let looped = LightInfo {
+            platform: "openrgb".into(),
+            ..light("light.loop")
+        };
+        let s = Settings::default();
+        assert!(s.is_shown(&plain));
+        assert!(!s.is_shown(&group));
+        assert!(!s.is_shown(&looped));
+    }
+
+    #[test]
+    fn user_overrides_either_way() {
+        let plain = light("light.plain");
+        let group = LightInfo {
+            is_group: true,
+            ..light("light.group")
+        };
+        let mut s = Settings::default();
+        s.set_shown(&plain, false);
+        s.set_shown(&group, true);
+        assert!(!s.is_shown(&plain));
+        assert!(s.is_shown(&group));
+        assert_eq!(s.excluded, ["light.plain".to_owned()].into());
+        assert_eq!(s.included, ["light.group".to_owned()].into());
+
+        // Back to the defaults leaves no stale entries behind.
+        s.set_shown(&plain, true);
+        s.set_shown(&group, false);
+        assert!(s.is_shown(&plain));
+        assert!(!s.is_shown(&group));
+        assert!(s.excluded.is_empty() && s.included.is_empty());
+    }
+
+    #[test]
+    fn web_socket_url() {
+        let cases = [
+            (
+                "http://192.168.2.4:8123",
+                "ws://192.168.2.4:8123/api/websocket",
+            ),
+            ("http://ha.local:8123/", "ws://ha.local:8123/api/websocket"),
+            (
+                "https://ha.example.org",
+                "wss://ha.example.org/api/websocket",
+            ),
+            ("https://x.org/ha/", "wss://x.org/ha/api/websocket"),
+            ("ws://ha:8123", "ws://ha:8123/api/websocket"),
+            ("http://ha:8123/?a=b#c", "ws://ha:8123/api/websocket"),
+            ("192.168.2.4:8123", ""),
+            ("ftp://ha", ""),
+            ("", ""),
+        ];
+        for (server, expected) in cases {
+            let s = Settings {
+                server_url: server.into(),
+                ..Settings::default()
+            };
+            let got = s.web_socket_url().map(String::from).unwrap_or_default();
+            assert_eq!(got, expected, "{server}");
+        }
+    }
+}
