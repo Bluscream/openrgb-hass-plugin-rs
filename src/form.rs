@@ -154,36 +154,40 @@ pub fn build<'a>(
     status: &str,
     lights: impl IntoIterator<Item = &'a LightInfo>,
 ) -> Form {
+    // Settings on the left at their natural width, the light table takes the rest.
     Form {
-        items: vec![
-            connection_group(settings, status),
-            Item::Group {
-                title: "Lights".into(),
-                form: false,
-                stretch: true,
-                items: vec![
-                    Item::Label {
-                        id: String::new(),
-                        text: "Untick a light to hide it from OpenRGB, e.g. lights OpenRGB \
+        items: vec![Item::Columns {
+            stretch: true,
+            items: vec![
+                connection_group(settings, status),
+                Item::Group {
+                    title: "Lights".into(),
+                    form: false,
+                    stretch: true,
+                    items: vec![
+                        Item::Label {
+                            id: String::new(),
+                            text: "Untick a light to hide it from OpenRGB, e.g. lights OpenRGB \
                                already controls directly. Groups and lights that come from \
                                OpenRGB start hidden."
-                            .into(),
-                    },
-                    Item::Table {
-                        id: LIGHTS.into(),
-                        columns: vec![
-                            "Show".into(),
-                            "Name".into(),
-                            "Entity".into(),
-                            "Supports".into(),
-                            "State".into(),
-                        ],
-                        rows: light_rows(settings, lights),
-                        stretch: true,
-                    },
-                ],
-            },
-        ],
+                                .into(),
+                        },
+                        Item::Table {
+                            id: LIGHTS.into(),
+                            columns: vec![
+                                "Show".into(),
+                                "Name".into(),
+                                "Entity".into(),
+                                "Supports".into(),
+                                "State".into(),
+                            ],
+                            rows: light_rows(settings, lights),
+                            stretch: true,
+                        },
+                    ],
+                },
+            ],
+        }],
     }
 }
 
@@ -244,7 +248,7 @@ mod tests {
     fn token_field_is_masked() {
         let form = build(&Settings::default(), "", &[]);
         let json = serde_json::to_value(&form.items[0]).unwrap();
-        let token = json["items"]
+        let token = json["items"][0]["items"]
             .as_array()
             .unwrap()
             .iter()
