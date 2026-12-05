@@ -1,30 +1,100 @@
-# OpenRGB Rust plugin template
+# OpenRGB Home Assistant Plugin (Rust)
 
-Starting point for an [OpenRGB](https://openrgb.org) plugin written in safe Rust with
-[openrgb-plugin-rs](https://github.com/Bluscream/openrgb-plugin-rs). Click **Use this template** on
-GitHub (name the new repository with an `-rs` suffix, e.g. `openrgb-my-plugin-rs`, so Rust
-plugins are told apart from C++ ones), then rename:
+Makes every [Home Assistant](https://www.home-assistant.io/) light an [OpenRGB](https://openrgb.org/) device.
+Colour them from OpenRGB, save them in profiles, or drive them with effects, together with your PC hardware.
 
-1. `Cargo.toml`: package `name` and `[lib] name` (the plugin file is named after the latter),
-2. `build.rs`: the plugin id (unique among OpenRGB plugins) and display name,
-3. `src/lib.rs`: `PluginInfo::new(<settings key>, <name>)` and the device names.
+This is a Rust rewrite of the C++ plugin [openrgb-hass-plugin](https://github.com/Bluscream/openrgb-hass-plugin),
+built on [openrgb-plugin-rs](https://github.com/Bluscream/openrgb-plugin-rs). It behaves the same and reads the
+same settings; the differences are under the hood:
 
-The template plugin adds a virtual 8-LED strip, logs colour changes made in OpenRGB, and has a tab
-with a text field that is saved in OpenRGB's settings.
+- The WebSocket client is [tokio-tungstenite](https://github.com/snapview/tokio-tungstenite) with rustls on its
+  own thread, so the plugin needs **no extra DLL** (the C++ plugin ships `Qt6WebSockets.dll`). `https://` /
+  `wss://` servers are supported (certificates are checked against the Mozilla root store, so self-signed
+  certificates are rejected).
+- Logic (settings, state parsing, colour mapping, rate limiting, the WebSocket protocol) is plain Rust with unit
+  tests; the C++ plugin's tests are ported.
+
+![Home Assistant tab](docs/tab.png)
+
+## Features
+
+- Connects over the Home Assistant **WebSocket API** with a long-lived access token and reconnects on its own
+  (1 s up to 30 s back-off). A rejected token stops retrying until you change the settings.
+- Every `light.*` entity becomes a one-LED OpenRGB device of type *Light*, named after the entity.
+- **Uses what each light can do** (`supported_color_modes`):
+
+  | Light supports | OpenRGB colour becomes |
+  |---|---|
+  | colour (`hs`, `rgb`, `rgbw`, `rgbww`, `xy`) | `rgb_color` at full saturation + `brightness` from the brightest channel |
+  | colour temperature only | the closest colour temperature in the light's range (warm for red/orange, cold for blue) + brightness |
+  | brightness only | brightness from the brightest channel |
+  | on/off only | on when any channel is lit |
+
+  Black turns the light off (optional: dimmest setting instead). Every command uses `transition: 0`, so lights
+  follow effects instead of fading behind them.
+- **Rate-limited per light, latest colour wins.** The plugin keeps only the newest colour for each light, sends at
+  most one command per light per interval (default 500 ms, 50-10000 ms) and skips repeats of what the light
+  already shows. One slow light never delays the others.
+- **Live state from Home Assistant**: lights added, removed or renamed in Home Assistant appear, disappear or
+  change in OpenRGB, and changes made in Home Assistant show up in OpenRGB (optional).
+- **You choose which lights appear.** Every light has a checkbox in the tab. Light groups and lights that Home
+  Assistant's OpenRGB integration created from OpenRGB devices (recognised through the entity registry; they would
+  loop) start hidden but can be shown.
+
+## Install
+
+**Install only one of the two plugins** (this one or the C++ one). Both would create a device for every light
+and send every colour twice.
+
+1. Download `openrgb_hass_plugin-windows-x64.zip` from the
+   [releases](https://github.com/Bluscream/openrgb-hass-plugin-rs/releases) and put `openrgb_hass_plugin.dll` into
+   `%APPDATA%\OpenRGB\plugins\`. Remove `OpenRGBHassPlugin.dll` (the C++ plugin) from there if you had it; its
+   `Qt6WebSockets.dll` is no longer needed either.
+2. Restart OpenRGB, open the **Home Assistant** tab, enter the server URL (e.g. `http://homeassistant.local:8123`)
+   and a long-lived access token (*Profile → Security → Long-lived access tokens*), then click **Save & connect**.
+   An administrator token also lets the plugin read the entity registry for the loop protection above.
+
+Needs OpenRGB **1.1** (plugin API 5). The release is built with Qt 6.8.3 and MSVC, like official OpenRGB 1.1 for
+Windows. Linux: build from source and copy `libopenrgb_hass_plugin.so` to `~/.config/OpenRGB/plugins/`.
+
+## Settings
+
+Stored in `OpenRGB.json` under `HassPlugin`, with the **same field names as the C++ plugin**, so switching keeps
+your URL, token and light choices:
+
+```json
+"HassPlugin": {
+    "server_url": "http://homeassistant.local:8123",
+    "access_token": "…",
+    "min_interval_ms": 500,
+    "sync_from_hass": true,
+    "black_turns_off": true,
+    "excluded": ["light.hidden_by_you"],
+    "included": ["light.group_you_chose_to_show"]
+}
+```
+
+The token is stored in plain text in `OpenRGB.json`, as OpenRGB has no secret store.
+
+## Limits
+
+- **Rate**: Zigbee and cloud lights handle about one or two commands per second; effects run at 30-60 fps.
+  Intermediate frames are dropped (latest wins), so fast effects look stepped on slow lights. Lower the interval
+  for Wi-Fi/ESPHome lights (100 ms works).
+- **SDK server**: devices created by plugins are not served to OpenRGB SDK clients by openrgb-plugin-rs, so tools
+  that talk to OpenRGB over its SDK port do not see the Home Assistant lights.
+- Each light is one LED: multi-segment lights (e.g. WLED segments) are driven as a whole.
 
 ## Build
 
-Needs the MSVC Rust toolchain on Windows (GCC/Clang on Linux) and **Qt 6 matching your OpenRGB**
-(official OpenRGB 1.1 for Windows: Qt 6.8.3, `win64_msvc2022_64`):
+Needs the MSVC Rust toolchain on Windows (GCC/Clang on Linux) and **Qt 6 matching your OpenRGB**:
 
 ```sh
 QMAKE=/path/to/Qt/6.8.3/<kit>/bin/qmake cargo build --release
 ```
 
-Copy `target/release/openrgb_my_plugin.dll` (Linux: `libopenrgb_my_plugin.so`) into
-`%APPDATA%\OpenRGB\plugins` (Linux: `~/.config/OpenRGB/plugins`) and restart OpenRGB.
-
-Check before committing: `cargo fmt --check`, `cargo clippy --all-targets` (pedantic).
+Checks: `cargo fmt --check`, `cargo clippy --all-targets` (pedantic, zero warnings), `cargo test`. The unit tests
+link the Qt shim, so put Qt's `bin` directory on `PATH` when running them on Windows.
 
 ## License
 
