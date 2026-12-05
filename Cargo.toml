@@ -1,0 +1,37 @@
+[package]
+# Rename: crate name, [lib] name (= the plugin file name) and the ids in build.rs / src/lib.rs.
+name = "openrgb-my-plugin"
+description = "An OpenRGB plugin written in Rust"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-2.0-or-later"
+publish = false
+
+[lib]
+name = "openrgb_my_plugin"
+crate-type = ["cdylib"]
+# A plugin only runs inside OpenRGB; a test binary would need the Qt DLLs. Put testable logic in
+# plain modules and test them with `cargo test --lib` after removing these two lines, or in a
+# separate crate.
+test = false
+doctest = false
+
+[dependencies]
+openrgb-plugin = { git = "https://github.com/Bluscream/openrgb-plugin-rs" }
+serde = { version = "1", features = ["derive"] }
+
+[build-dependencies]
+openrgb-plugin-build = { git = "https://github.com/Bluscream/openrgb-plugin-rs" }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+too_many_lines = "warn"
+unwrap_used = "warn"
+
+[lints.rust]
+# deny, not forbid: export_plugin! needs one scoped #[allow(unsafe_code)] for #[no_mangle].
+unsafe_code = "deny"
+
+[profile.release]
+lto = "thin"
