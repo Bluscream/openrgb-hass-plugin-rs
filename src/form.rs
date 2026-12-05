@@ -9,6 +9,7 @@ pub const TOKEN: &str = "token";
 pub const INTERVAL: &str = "interval";
 pub const SYNC: &str = "sync";
 pub const BLACK_OFF: &str = "black_off";
+pub const VERIFY_TLS: &str = "verify_tls";
 pub const SAVE: &str = "save";
 pub const STATUS: &str = "status";
 pub const LIGHTS: &str = "lights";
@@ -29,6 +30,9 @@ pub fn apply_inputs(settings: &mut Settings, event: &Event) {
     }
     if let Some(v) = event.check(BLACK_OFF) {
         settings.black_turns_off = v;
+    }
+    if let Some(v) = event.check(VERIFY_TLS) {
+        settings.verify_tls = v;
     }
 }
 
@@ -125,6 +129,14 @@ fn connection_group(s: &Settings, status: &str) -> Item {
                 value: s.black_turns_off,
                 tooltip: String::new(),
             },
+            Item::Check {
+                id: VERIFY_TLS.into(),
+                label: "Verify the server certificate (https)".into(),
+                value: s.verify_tls,
+                tooltip: "Untick to connect to a server with a self-signed certificate. The \
+                          connection stays encrypted, but the server's identity is not checked."
+                    .into(),
+            },
             Item::Button {
                 id: SAVE.into(),
                 label: "Save && connect".into(),
@@ -191,7 +203,8 @@ mod tests {
     fn inputs_are_applied_trimmed_and_clamped() {
         let event: Event = serde_json::from_str(
             r#"{"id":"save","event":"clicked","values":{"url":" http://ha:8123 ",
-                "token":" t ","interval":5,"sync":false,"black_off":false}}"#,
+                "token":" t ","interval":5,"sync":false,"black_off":false,
+                "verify_tls":false}}"#,
         )
         .unwrap();
         let mut s = Settings::default();
@@ -199,7 +212,7 @@ mod tests {
         assert_eq!(s.server_url, "http://ha:8123");
         assert_eq!(s.access_token, "t");
         assert_eq!(s.min_interval_ms, 50);
-        assert!(!s.sync_from_hass && !s.black_turns_off);
+        assert!(!s.sync_from_hass && !s.black_turns_off && !s.verify_tls);
     }
 
     #[test]

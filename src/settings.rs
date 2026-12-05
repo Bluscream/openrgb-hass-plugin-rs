@@ -21,6 +21,8 @@ pub struct Settings {
     pub sync_from_hass: bool,
     /// Black = `turn_off`, otherwise the dimmest "on" state.
     pub black_turns_off: bool,
+    /// Check the server's TLS certificate for `https://` URLs. Off accepts self-signed ones.
+    pub verify_tls: bool,
     /// Lights the user hid.
     pub excluded: BTreeSet<String>,
     /// Hidden-by-default lights the user chose to show.
@@ -35,6 +37,7 @@ impl Default for Settings {
             min_interval_ms: 500,
             sync_from_hass: true,
             black_turns_off: true,
+            verify_tls: true,
             excluded: BTreeSet::new(),
             included: BTreeSet::new(),
         }
@@ -50,6 +53,7 @@ impl std::fmt::Debug for Settings {
             .field("min_interval_ms", &self.min_interval_ms)
             .field("sync_from_hass", &self.sync_from_hass)
             .field("black_turns_off", &self.black_turns_off)
+            .field("verify_tls", &self.verify_tls)
             .field("excluded", &self.excluded)
             .field("included", &self.included)
             .finish()
@@ -150,6 +154,7 @@ mod tests {
             min_interval_ms: 750,
             sync_from_hass: false,
             black_turns_off: false,
+            verify_tls: false,
             excluded: ["light.b".into(), "light.a".into()].into(),
             included: ["light.group".into()].into(),
         };
@@ -158,6 +163,7 @@ mod tests {
             json,
             json!({"server_url": "http://192.168.2.4:8123", "access_token": "abc",
                    "min_interval_ms": 750, "sync_from_hass": false, "black_turns_off": false,
+                   "verify_tls": false,
                    "excluded": ["light.a", "light.b"], "included": ["light.group"]})
         );
         assert_eq!(from(json), s);

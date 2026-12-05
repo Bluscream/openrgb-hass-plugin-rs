@@ -14,6 +14,7 @@ mod mapping;
 mod protocol;
 mod queue;
 mod settings;
+mod tls;
 
 use client::{Client, Events, Status, Target};
 use device::LightDevice;
@@ -204,6 +205,7 @@ impl HassPlugin {
             Some(url) if settings.is_complete() => client.connect(Target {
                 url,
                 token: settings.access_token.clone(),
+                verify_tls: settings.verify_tls,
             }),
             _ => {
                 client.stop();
@@ -219,7 +221,8 @@ impl HassPlugin {
         let reconnect = {
             let mut state = self.shared.state();
             let connection_changed = settings.server_url != state.settings.server_url
-                || settings.access_token != state.settings.access_token;
+                || settings.access_token != state.settings.access_token
+                || settings.verify_tls != state.settings.verify_tls;
             state.settings = settings;
             if let Some(host) = &state.host
                 && let Err(e) = host.save_settings(&state.settings)

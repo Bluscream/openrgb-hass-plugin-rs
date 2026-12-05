@@ -41,6 +41,8 @@ pub trait Events: Send + Sync + 'static {
 pub struct Target {
     pub url: Url,
     pub token: String,
+    /// Check the server certificate; off accepts self-signed ones.
+    pub verify_tls: bool,
 }
 
 enum Control {
@@ -203,7 +205,12 @@ async fn serve(
         reason,
         authenticated,
     };
-    let connecting = tokio_tungstenite::connect_async(target.url.as_str());
+    let connecting = tokio_tungstenite::connect_async_tls_with_config(
+        target.url.as_str(),
+        None,
+        false,
+        crate::tls::connector(target.verify_tls),
+    );
     let ws = tokio::select! {
         control = rx.recv() => return Ended::Control(control),
         result = timeout(CONNECT_TIMEOUT, connecting) => match result {

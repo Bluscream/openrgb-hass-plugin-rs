@@ -9,8 +9,9 @@ same settings; the differences are under the hood:
 
 - The WebSocket client is [tokio-tungstenite](https://github.com/snapview/tokio-tungstenite) with rustls on its
   own thread, so the plugin needs **no extra DLL** (the C++ plugin ships `Qt6WebSockets.dll`). `https://` /
-  `wss://` servers are supported (certificates are checked against the Mozilla root store, so self-signed
-  certificates are rejected).
+  `wss://` servers are supported. Certificates are checked against the Mozilla root store; for a server with a
+  self-signed certificate, untick **Verify the server certificate** (the connection stays encrypted, but the
+  server's identity is not checked).
 - Logic (settings, state parsing, colour mapping, rate limiting, the WebSocket protocol) is plain Rust with unit
   tests; the C++ plugin's tests are ported.
 
@@ -69,6 +70,7 @@ your URL, token and light choices:
     "min_interval_ms": 500,
     "sync_from_hass": true,
     "black_turns_off": true,
+    "verify_tls": true,
     "excluded": ["light.hidden_by_you"],
     "included": ["light.group_you_chose_to_show"]
 }
