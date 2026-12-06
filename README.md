@@ -123,12 +123,12 @@ The token is stored in plain text in `OpenRGB.json`, as OpenRGB has no secret st
 
 <table>
 <tr><th colspan="2">Plugin tab</th></tr>
-<tr><td colspan="2"><img src="docs/screenshots/tab-home-assistant.png" alt="Home Assistant tab (placeholder server, not connected)"><br>Home Assistant tab (placeholder server, not connected)</td></tr>
-<tr><th colspan="2">Settings &gt; Plugins</th></tr>
-<tr><td colspan="2"><img src="docs/screenshots/plugin-list.png" alt="Plugin list entry"><br>The plugin's entry with its icon</td></tr>
+<tr><td><img src="docs/screenshots/tab-home-assistant.png" alt="Home Assistant tab, connected to a mock server with made-up lights" width="400"><br>Home Assistant tab, connected to a mock server with made-up lights</td></tr>
+<tr><th colspan="2">OpenRGB</th></tr>
+<tr><td><img src="docs/screenshots/devices.png" alt="The plugin's devices in OpenRGB's Devices tab" width="400"><br>The plugin's devices in OpenRGB's Devices tab</td><td><img src="docs/screenshots/plugin-list.png" alt="The plugin's entry in Settings > Plugins" width="400"><br>The plugin's entry in Settings > Plugins</td></tr>
 </table>
 
-Regenerate with `pwsh tools/screenshots.ps1` after a release build: it runs a separate OpenRGB with a throwaway configuration and placeholder settings.
+Regenerate with `pwsh tools/screenshots.ps1` after a release build. It runs a separate OpenRGB with a throwaway configuration and placeholder data (`tools/screenshots/`), so nothing personal shows up.
 
 </details>
 
