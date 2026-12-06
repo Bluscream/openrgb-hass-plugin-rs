@@ -17,6 +17,19 @@ same settings; the differences are under the hood:
 
 ![Home Assistant tab](docs/tab.png)
 
+<details><summary><b>Click to show the screenshots</b></summary>
+
+<table>
+<tr><th colspan="2">Plugin tab</th></tr>
+<tr><td><img src="docs/screenshots/tab-home-assistant.png" alt="Home Assistant tab, connected to a mock server with made-up lights" width="400"><br>Home Assistant tab, connected to a mock server with made-up lights</td></tr>
+<tr><th colspan="2">OpenRGB</th></tr>
+<tr><td><img src="docs/screenshots/devices.png" alt="The plugin's devices in OpenRGB's Devices tab" width="400"><br>The plugin's devices in OpenRGB's Devices tab</td><td><img src="docs/screenshots/plugin-list.png" alt="The plugin's entry in Settings > Plugins" width="400"><br>The plugin's entry in Settings > Plugins</td></tr>
+</table>
+
+Regenerate with `pwsh tools/screenshots.ps1` after a release build. It runs a separate OpenRGB with a throwaway configuration and placeholder data (`tools/screenshots/`), so nothing personal shows up.
+
+</details>
+
 > [!NOTE]
 > This project was written largely by AI coding agents (Anthropic's Claude) under the maintainer's direction and review. It is tested (see the test sections), but expect rough edges; issues and reports are welcome.
 
@@ -118,21 +131,6 @@ The token is stored in plain text in `OpenRGB.json`, as OpenRGB has no secret st
 - **SDK server**: devices created by plugins are not served to OpenRGB SDK clients by openrgb-plugin-rs, so tools
   that talk to OpenRGB over its SDK port do not see the Home Assistant lights.
 - Each light is one LED: multi-segment lights (e.g. WLED segments) are driven as a whole.
-
-## Screenshots
-
-<details><summary><b>Click to show the screenshots</b></summary>
-
-<table>
-<tr><th colspan="2">Plugin tab</th></tr>
-<tr><td><img src="docs/screenshots/tab-home-assistant.png" alt="Home Assistant tab, connected to a mock server with made-up lights" width="400"><br>Home Assistant tab, connected to a mock server with made-up lights</td></tr>
-<tr><th colspan="2">OpenRGB</th></tr>
-<tr><td><img src="docs/screenshots/devices.png" alt="The plugin's devices in OpenRGB's Devices tab" width="400"><br>The plugin's devices in OpenRGB's Devices tab</td><td><img src="docs/screenshots/plugin-list.png" alt="The plugin's entry in Settings > Plugins" width="400"><br>The plugin's entry in Settings > Plugins</td></tr>
-</table>
-
-Regenerate with `pwsh tools/screenshots.ps1` after a release build. It runs a separate OpenRGB with a throwaway configuration and placeholder data (`tools/screenshots/`), so nothing personal shows up.
-
-</details>
 
 ## Build
 
