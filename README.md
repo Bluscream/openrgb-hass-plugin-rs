@@ -119,7 +119,9 @@ The token is stored in plain text in `OpenRGB.json`, as OpenRGB has no secret st
   that talk to OpenRGB over its SDK port do not see the Home Assistant lights.
 - Each light is one LED: multi-segment lights (e.g. WLED segments) are driven as a whole.
 
-<details><summary>Screenshots</summary>
+## Screenshots
+
+<details><summary><b>Click to show the screenshots</b></summary>
 
 <table>
 <tr><th colspan="2">Plugin tab</th></tr>
