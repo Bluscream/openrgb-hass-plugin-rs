@@ -15,7 +15,7 @@ same settings; the differences are under the hood:
 - Logic (settings, state parsing, colour mapping, rate limiting, the WebSocket protocol) is plain Rust with unit
   tests; the C++ plugin's tests are ported.
 
-![Home Assistant tab](docs/tab.png)
+![Home Assistant tab, connected to a mock server with made-up lights](docs/screenshots/tab-home-assistant.png)
 
 <details><summary><b>Click to show the screenshots</b></summary>
 
@@ -31,7 +31,7 @@ Regenerate with `pwsh tools/screenshots.ps1` after a release build. It runs a se
 </details>
 
 > [!NOTE]
-> This project was written largely by AI coding agents (Anthropic's Claude) under the maintainer's direction and review. It is tested (see the test sections), but expect rough edges; issues and reports are welcome.
+> This project was written largely by AI coding agents (Anthropic's Claude) under the maintainer's direction and review. It has unit tests (see *Build*), but expect rough edges; issues and reports are welcome.
 
 ## Features
 
@@ -59,6 +59,9 @@ Regenerate with `pwsh tools/screenshots.ps1` after a release build. It runs a se
   loop) start hidden but can be shown.
 
 ## Install
+
+**Install only one of the two plugins** (this one or the C++ one). Both would create a device for every light
+and send every colour twice.
 
 One line, from the latest release (Windows x64 builds only so far; on other systems the script
 says so and stops):
@@ -88,9 +91,6 @@ Options with the one-liners: `& ([scriptblock]::Create((irm <url>))) -Yes` and
 `curl -fsSL <url> | sh -s -- --yes`. Without a terminal (CI, no `/dev/tty`) they never ask.
 
 Or by hand:
-
-**Install only one of the two plugins** (this one or the C++ one). Both would create a device for every light
-and send every colour twice.
 
 1. Download **[openrgb_hass_plugin-windows-x64.zip](https://github.com/Bluscream/openrgb-hass-plugin-rs/releases/latest/download/openrgb_hass_plugin-windows-x64.zip)**
    from the [latest release](https://github.com/Bluscream/openrgb-hass-plugin-rs/releases/latest) and put `openrgb_hass_plugin.dll` into
