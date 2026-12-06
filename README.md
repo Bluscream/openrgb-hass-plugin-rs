@@ -20,10 +20,8 @@ same settings; the differences are under the hood:
 <details><summary><b>Click to show the screenshots</b></summary>
 
 <table>
-<tr><th colspan="2">Plugin tab</th></tr>
-<tr><td><img src="docs/screenshots/tab-home-assistant.png" alt="Home Assistant tab, connected to a mock server with made-up lights" width="400"><br>Home Assistant tab, connected to a mock server with made-up lights</td></tr>
-<tr><th colspan="2">OpenRGB</th></tr>
-<tr><td><img src="docs/screenshots/devices.png" alt="The plugin's devices in OpenRGB's Devices tab" width="400"><br>The plugin's devices in OpenRGB's Devices tab</td><td><img src="docs/screenshots/plugin-list.png" alt="The plugin's entry in Settings > Plugins" width="400"><br>The plugin's entry in Settings > Plugins</td></tr>
+<tr><td width="50%" valign="top"><sub>Plugin tab</sub><br><b>Home Assistant tab, connected to a mock server with made-up lights</b><br><a href="docs/screenshots/tab-home-assistant.png"><img src="docs/screenshots/tab-home-assistant.png" alt="Home Assistant tab, connected to a mock server with made-up lights" width="100%"></a></td><td width="50%" valign="top"><sub>OpenRGB</sub><br><b>The plugin's devices in OpenRGB's Devices tab</b><br><a href="docs/screenshots/devices.png"><img src="docs/screenshots/devices.png" alt="The plugin's devices in OpenRGB's Devices tab" width="100%"></a></td></tr>
+<tr><td width="50%" valign="top"><sub>OpenRGB</sub><br><b>The plugin's entry in Settings > Plugins</b><br><a href="docs/screenshots/plugin-list.png"><img src="docs/screenshots/plugin-list.png" alt="The plugin's entry in Settings > Plugins" width="100%"></a></td></tr>
 </table>
 
 Regenerate with `pwsh tools/screenshots.ps1` after a release build. It runs a separate OpenRGB with a throwaway configuration and placeholder data (`tools/screenshots/`), so nothing personal shows up.
