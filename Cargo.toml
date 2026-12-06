@@ -1,10 +1,10 @@
 [package]
 name = "openrgb-hass-plugin-rs"
 description = "OpenRGB plugin (Rust) that makes every Home Assistant light an OpenRGB device"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 rust-version = "1.88"
-license = "GPL-2.0-or-later"
+license = "0BSD"
 repository = "https://github.com/Bluscream/openrgb-hass-plugin-rs"
 publish = false
 
@@ -15,7 +15,7 @@ crate-type = ["cdylib"]
 doctest = false
 
 [dependencies]
-openrgb-plugin = { git = "https://github.com/Bluscream/openrgb-plugin-rs", tag = "v0.2.0" }
+openrgb-plugin = { git = "https://github.com/Bluscream/openrgb-plugin-rs", tag = "v0.2.1" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
@@ -26,7 +26,7 @@ tokio-tungstenite = { version = "0.27", features = ["rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [build-dependencies]
-openrgb-plugin-build = { git = "https://github.com/Bluscream/openrgb-plugin-rs", tag = "v0.2.0" }
+openrgb-plugin-build = { git = "https://github.com/Bluscream/openrgb-plugin-rs", tag = "v0.2.1" }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
