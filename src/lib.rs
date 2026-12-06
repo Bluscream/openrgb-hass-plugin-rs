@@ -11,6 +11,7 @@ mod device;
 mod form;
 mod light;
 mod mapping;
+mod profile;
 mod protocol;
 mod queue;
 mod settings;
@@ -328,6 +329,30 @@ impl Plugin for HassPlugin {
             form::LIGHTS => self.apply_settings(self.toggle_light(&event, settings)),
             _ => {}
         }
+    }
+
+    fn on_profile_load(&self, data: serde_json::Value) {
+        let current = self.shared.state().settings.clone();
+        match profile::apply(&data, &current) {
+            Ok(settings) => {
+                if let Some(host) = &self.shared.state().host {
+                    host.update_ui(&Update::value(form::INTERVAL, settings.min_interval_ms));
+                    host.update_ui(&Update::value(form::SYNC, settings.sync_from_hass));
+                    host.update_ui(&Update::value(form::BLACK_OFF, settings.black_turns_off));
+                    log(host, LogLevel::Info, "Profile loaded");
+                }
+                // Persists, reapplies options and adds/removes devices for the shown lights.
+                self.apply_settings(settings);
+            }
+            Err(e) => self
+                .shared
+                .state()
+                .log(LogLevel::Info, &format!("Profile ignored: {e}")),
+        }
+    }
+
+    fn on_profile_save(&self) -> serde_json::Value {
+        profile::save(&self.shared.state().settings)
     }
 }
 

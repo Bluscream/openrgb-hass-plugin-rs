@@ -131,6 +131,14 @@ your URL, token and light choices:
 
 The token is stored in plain text in `OpenRGB.json`, as OpenRGB has no secret store.
 
+## Profiles
+
+Tick the plugin under **Include In Profile** when saving an OpenRGB profile to store which lights are shown
+(`excluded` / `included`), the command interval, *Show changes made in Home Assistant* and *Black turns the light
+off*. Loading the profile restores them, adds or removes the light devices and saves them as the current settings.
+The server URL, access token and certificate check are **never** written to a profile; the current connection is
+kept. Profiles without Home Assistant data, or with data from an unknown version, are ignored (noted in the log).
+
 ## Limits
 
 - **Rate**: Zigbee and cloud lights handle about one or two commands per second; effects run at 30-60 fps.
