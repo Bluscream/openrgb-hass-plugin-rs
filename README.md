@@ -119,6 +119,19 @@ The token is stored in plain text in `OpenRGB.json`, as OpenRGB has no secret st
   that talk to OpenRGB over its SDK port do not see the Home Assistant lights.
 - Each light is one LED: multi-segment lights (e.g. WLED segments) are driven as a whole.
 
+<details><summary>Screenshots</summary>
+
+<table>
+<tr><th colspan="2">Plugin tab</th></tr>
+<tr><td colspan="2"><img src="docs/screenshots/tab-home-assistant.png" alt="Home Assistant tab (placeholder server, not connected)"><br>Home Assistant tab (placeholder server, not connected)</td></tr>
+<tr><th colspan="2">Settings &gt; Plugins</th></tr>
+<tr><td colspan="2"><img src="docs/screenshots/plugin-list.png" alt="Plugin list entry"><br>The plugin's entry with its icon</td></tr>
+</table>
+
+Regenerate with `pwsh tools/screenshots.ps1` after a release build: it runs a separate OpenRGB with a throwaway configuration and placeholder settings.
+
+</details>
+
 ## Build
 
 Needs the MSVC Rust toolchain on Windows (GCC/Clang on Linux) and **Qt 6 matching your OpenRGB**:
