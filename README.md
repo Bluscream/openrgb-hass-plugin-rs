@@ -17,6 +17,9 @@ same settings; the differences are under the hood:
 
 ![Home Assistant tab](docs/tab.png)
 
+> [!NOTE]
+> This project was written largely by AI coding agents (Anthropic's Claude) under the maintainer's direction and review. It is tested (see the test sections), but expect rough edges; issues and reports are welcome.
+
 ## Features
 
 - Connects over the Home Assistant **WebSocket API** with a long-lived access token and reconnects on its own
