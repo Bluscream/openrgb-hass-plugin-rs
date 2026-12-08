@@ -77,6 +77,7 @@ mod tests {
             verify_tls: false,
             excluded: ["light.a".into()].into(),
             included: ["light.group".into()].into(),
+            ..Settings::default()
         }
     }
 

@@ -11,6 +11,10 @@ pub const MIN_INTERVAL_CEILING_MS: i64 = 10_000;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent user checkboxes persisted as flat JSON fields"
+)]
 pub struct Settings {
     pub server_url: String,
     /// Long-lived access token.
@@ -27,6 +31,10 @@ pub struct Settings {
     pub excluded: BTreeSet<String>,
     /// Hidden-by-default lights the user chose to show.
     pub included: BTreeSet<String>,
+    /// Show lights that appear in Home Assistant for the first time. Off hides them until ticked.
+    pub auto_enable_new: bool,
+    /// Every light seen so far, so a light that comes back is not treated as new.
+    pub known: BTreeSet<String>,
 }
 
 impl Default for Settings {
@@ -40,6 +48,8 @@ impl Default for Settings {
             verify_tls: true,
             excluded: BTreeSet::new(),
             included: BTreeSet::new(),
+            auto_enable_new: true,
+            known: BTreeSet::new(),
         }
     }
 }
@@ -56,6 +66,8 @@ impl std::fmt::Debug for Settings {
             .field("verify_tls", &self.verify_tls)
             .field("excluded", &self.excluded)
             .field("included", &self.included)
+            .field("auto_enable_new", &self.auto_enable_new)
+            .field("known", &self.known)
             .finish()
     }
 }
@@ -77,7 +89,27 @@ impl Settings {
             .clamp(MIN_INTERVAL_FLOOR_MS, MIN_INTERVAL_CEILING_MS);
         self.excluded.retain(|e| !e.is_empty());
         self.included.retain(|e| !e.is_empty());
+        self.known.retain(|e| !e.is_empty());
         self
+    }
+
+    /// Records lights not seen before; with `auto_enable_new` off they start hidden. Returns
+    /// whether anything changed, so the caller knows to save.
+    pub fn adopt_new_lights<'a>(
+        &mut self,
+        lights: impl IntoIterator<Item = &'a LightInfo>,
+    ) -> bool {
+        let mut changed = false;
+        for light in lights {
+            if !self.known.insert(light.entity_id.clone()) {
+                continue;
+            }
+            changed = true;
+            if !self.auto_enable_new && !self.included.contains(&light.entity_id) {
+                self.set_shown(light, false);
+            }
+        }
+        changed
     }
 
     /// `ws://host:port/api/websocket` (`wss://` for https), or `None` if the URL is unusable.
@@ -157,6 +189,8 @@ mod tests {
             verify_tls: false,
             excluded: ["light.b".into(), "light.a".into()].into(),
             included: ["light.group".into()].into(),
+            auto_enable_new: false,
+            known: ["light.a".into()].into(),
         };
         let json = serde_json::to_value(&s).unwrap();
         assert_eq!(
@@ -164,7 +198,8 @@ mod tests {
             json!({"server_url": "http://192.168.2.4:8123", "access_token": "abc",
                    "min_interval_ms": 750, "sync_from_hass": false, "black_turns_off": false,
                    "verify_tls": false,
-                   "excluded": ["light.a", "light.b"], "included": ["light.group"]})
+                   "excluded": ["light.a", "light.b"], "included": ["light.group"],
+                   "auto_enable_new": false, "known": ["light.a"]})
         );
         assert_eq!(from(json), s);
     }
@@ -173,8 +208,8 @@ mod tests {
     fn defaults_from_empty_json() {
         let s = from(json!({}));
         assert_eq!(s.min_interval_ms, 500);
-        assert!(s.sync_from_hass && s.black_turns_off);
-        assert!(s.excluded.is_empty() && s.included.is_empty());
+        assert!(s.sync_from_hass && s.black_turns_off && s.auto_enable_new);
+        assert!(s.excluded.is_empty() && s.included.is_empty() && s.known.is_empty());
         assert!(!s.is_complete(), "no token");
     }
 
@@ -247,6 +282,29 @@ mod tests {
         assert!(s.is_shown(&plain));
         assert!(!s.is_shown(&group));
         assert!(s.excluded.is_empty() && s.included.is_empty());
+    }
+
+    #[test]
+    fn new_lights_follow_auto_enable() {
+        let old = light("light.old");
+        let fresh = light("light.fresh");
+        let mut s = Settings::default();
+        assert!(s.adopt_new_lights([&old]));
+        assert!(s.is_shown(&old), "auto-enable on shows new lights");
+
+        s.auto_enable_new = false;
+        assert!(s.adopt_new_lights([&old, &fresh]));
+        assert!(s.is_shown(&old), "known lights are untouched");
+        assert!(!s.is_shown(&fresh), "new lights start hidden");
+        assert!(
+            !s.adopt_new_lights([&old, &fresh]),
+            "nothing new the second time"
+        );
+
+        // Ticking it later sticks, and it stays known after it disappears and comes back.
+        s.set_shown(&fresh, true);
+        assert!(!s.adopt_new_lights([&fresh]));
+        assert!(s.is_shown(&fresh));
     }
 
     #[test]

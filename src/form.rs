@@ -10,6 +10,7 @@ pub const INTERVAL: &str = "interval";
 pub const SYNC: &str = "sync";
 pub const BLACK_OFF: &str = "black_off";
 pub const VERIFY_TLS: &str = "verify_tls";
+pub const AUTO_ENABLE: &str = "auto_enable";
 pub const SAVE: &str = "save";
 pub const STATUS: &str = "status";
 pub const LIGHTS: &str = "lights";
@@ -33,6 +34,9 @@ pub fn apply_inputs(settings: &mut Settings, event: &Event) {
     }
     if let Some(v) = event.check(VERIFY_TLS) {
         settings.verify_tls = v;
+    }
+    if let Some(v) = event.check(AUTO_ENABLE) {
+        settings.auto_enable_new = v;
     }
 }
 
@@ -137,6 +141,14 @@ fn connection_group(s: &Settings, status: &str) -> Item {
                           connection stays encrypted, but the server's identity is not checked."
                     .into(),
             },
+            Item::Check {
+                id: AUTO_ENABLE.into(),
+                label: "Automatically enable new lights".into(),
+                value: s.auto_enable_new,
+                tooltip: "Untick to keep lights that newly appear in Home Assistant hidden \
+                          until you tick them in the list."
+                    .into(),
+            },
             Item::Button {
                 id: SAVE.into(),
                 label: "Save && connect".into(),
@@ -208,7 +220,7 @@ mod tests {
         let event: Event = serde_json::from_str(
             r#"{"id":"save","event":"clicked","values":{"url":" http://ha:8123 ",
                 "token":" t ","interval":5,"sync":false,"black_off":false,
-                "verify_tls":false}}"#,
+                "verify_tls":false,"auto_enable":false}}"#,
         )
         .unwrap();
         let mut s = Settings::default();
@@ -216,7 +228,7 @@ mod tests {
         assert_eq!(s.server_url, "http://ha:8123");
         assert_eq!(s.access_token, "t");
         assert_eq!(s.min_interval_ms, 50);
-        assert!(!s.sync_from_hass && !s.black_turns_off && !s.verify_tls);
+        assert!(!s.sync_from_hass && !s.black_turns_off && !s.verify_tls && !s.auto_enable_new);
     }
 
     #[test]

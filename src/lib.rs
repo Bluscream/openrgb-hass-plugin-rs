@@ -80,6 +80,22 @@ impl State {
         }
     }
 
+    /// Records lights seen for the first time (hidden when auto-enable is off) and saves.
+    fn adopt_new_lights(&mut self) {
+        if !self.settings.adopt_new_lights(self.lights.values()) {
+            return;
+        }
+        if let Some(host) = &self.host
+            && let Err(e) = host.save_settings(&self.settings)
+        {
+            log(
+                host,
+                LogLevel::Error,
+                &format!("Saving settings failed: {e}"),
+            );
+        }
+    }
+
     /// Creates devices for shown lights that have none and drops those no longer shown.
     fn sync_devices(&mut self, queue: &Arc<CommandQueue>) {
         let Some(host) = self.host.clone() else {
@@ -145,6 +161,7 @@ impl Events for Shared {
             LogLevel::Info,
             &format!("{count} lights found in Home Assistant"),
         );
+        state.adopt_new_lights();
         state.sync_devices(&self.queue);
     }
 
@@ -158,6 +175,7 @@ impl Events for Shared {
             .insert(light.entity_id.clone(), light)
             .is_none();
         if is_new {
+            state.adopt_new_lights();
             state.sync_devices(&self.queue);
         }
     }
