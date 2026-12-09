@@ -166,30 +166,9 @@ fn connection_group(s: &Settings, status: &str) -> Item {
     }
 }
 
-/// Column widths to start with: the saved ones when complete (kept above the minimums), else
-/// none, so Qt sizes the columns from their contents.
-fn column_sizes(saved: &[u32]) -> Vec<u32> {
-    if saved.len() == MIN_COLUMNS.len() && saved.iter().all(|s| *s > 0) {
-        saved
-            .iter()
-            .zip(MIN_COLUMNS)
-            .map(|(s, m)| (*s).max(m))
-            .collect()
-    } else {
-        Vec::new()
-    }
-}
-
 /// The column widths a `resized` event of the splitter reports, if there is one per column.
 pub fn resized(event: &Event) -> Option<Vec<u32>> {
-    let sizes: Vec<u32> = event
-        .value
-        .as_ref()?
-        .as_array()?
-        .iter()
-        .filter_map(|v| v.as_u64().and_then(|s| u32::try_from(s).ok()))
-        .collect();
-    (sizes.len() == MIN_COLUMNS.len()).then_some(sizes)
+    event.resized(COLUMNS, MIN_COLUMNS.len())
 }
 
 pub fn build<'a>(
@@ -200,42 +179,43 @@ pub fn build<'a>(
     // Settings on the left, the light table on the right; the handle between them drags and
     // the widths it rests at are kept in the settings.
     Form {
-        items: vec![Item::Split(Split {
-            id: COLUMNS.into(),
-            sizes: column_sizes(&settings.tab_columns),
-            min_sizes: MIN_COLUMNS.to_vec(),
-            vertical: false,
-            stretch: true,
-            items: vec![
-                connection_group(settings, status),
-                Item::Group {
-                    title: "Lights".into(),
-                    form: false,
-                    stretch: true,
-                    items: vec![
-                        Item::Label {
-                            id: String::new(),
-                            text: "Untick a light to hide it from OpenRGB, e.g. lights OpenRGB \
+        items: vec![Item::Split(Split::panes(
+            COLUMNS,
+            connection_group(settings, status),
+            lights_group(settings, lights),
+            false,
+            &settings.tab_columns,
+            MIN_COLUMNS,
+        ))],
+    }
+}
+
+fn lights_group<'a>(settings: &Settings, lights: impl IntoIterator<Item = &'a LightInfo>) -> Item {
+    Item::Group {
+        title: "Lights".into(),
+        form: false,
+        stretch: true,
+        items: vec![
+            Item::Label {
+                id: String::new(),
+                text: "Untick a light to hide it from OpenRGB, e.g. lights OpenRGB \
                                already controls directly. Groups and lights that come from \
                                OpenRGB start hidden."
-                                .into(),
-                        },
-                        Item::Table {
-                            id: LIGHTS.into(),
-                            columns: vec![
-                                "Show".into(),
-                                "Name".into(),
-                                "Entity".into(),
-                                "Supports".into(),
-                                "State".into(),
-                            ],
-                            rows: light_rows(settings, lights),
-                            stretch: true,
-                        },
-                    ],
-                },
-            ],
-        })],
+                    .into(),
+            },
+            Item::Table {
+                id: LIGHTS.into(),
+                columns: vec![
+                    "Show".into(),
+                    "Name".into(),
+                    "Entity".into(),
+                    "Supports".into(),
+                    "State".into(),
+                ],
+                rows: light_rows(settings, lights),
+                stretch: true,
+            },
+        ],
     }
 }
 
