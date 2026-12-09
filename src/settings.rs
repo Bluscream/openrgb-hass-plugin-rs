@@ -35,6 +35,9 @@ pub struct Settings {
     pub auto_enable_new: bool,
     /// Every light seen so far, so a light that comes back is not treated as new.
     pub known: BTreeSet<String>,
+    /// Tab layout: widths of the Connection and Lights columns, as last dragged; empty until
+    /// the handle is first moved.
+    pub tab_columns: Vec<u32>,
 }
 
 impl Default for Settings {
@@ -50,6 +53,7 @@ impl Default for Settings {
             included: BTreeSet::new(),
             auto_enable_new: true,
             known: BTreeSet::new(),
+            tab_columns: Vec::new(),
         }
     }
 }
@@ -68,6 +72,7 @@ impl std::fmt::Debug for Settings {
             .field("included", &self.included)
             .field("auto_enable_new", &self.auto_enable_new)
             .field("known", &self.known)
+            .field("tab_columns", &self.tab_columns)
             .finish()
     }
 }
@@ -191,6 +196,7 @@ mod tests {
             included: ["light.group".into()].into(),
             auto_enable_new: false,
             known: ["light.a".into()].into(),
+            tab_columns: vec![420, 900],
         };
         let json = serde_json::to_value(&s).unwrap();
         assert_eq!(
@@ -199,7 +205,7 @@ mod tests {
                    "min_interval_ms": 750, "sync_from_hass": false, "black_turns_off": false,
                    "verify_tls": false,
                    "excluded": ["light.a", "light.b"], "included": ["light.group"],
-                   "auto_enable_new": false, "known": ["light.a"]})
+                   "auto_enable_new": false, "known": ["light.a"], "tab_columns": [420, 900]})
         );
         assert_eq!(from(json), s);
     }

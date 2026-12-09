@@ -345,6 +345,22 @@ impl Plugin for HassPlugin {
             }
             // Only the visibility changes; unsaved edits to the connection fields stay unsaved.
             form::LIGHTS => self.apply_settings(self.toggle_light(&event, settings)),
+            // Only saved: nothing to reconnect or re-sync.
+            form::COLUMNS if event.event == "resized" => {
+                if let Some(sizes) = form::resized(&event) {
+                    let mut state = self.shared.state();
+                    state.settings.tab_columns = sizes;
+                    if let Some(host) = &state.host
+                        && let Err(e) = host.save_settings(&state.settings)
+                    {
+                        log(
+                            host,
+                            LogLevel::Error,
+                            &format!("Saving settings failed: {e}"),
+                        );
+                    }
+                }
+            }
             _ => {}
         }
     }

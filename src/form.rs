@@ -2,7 +2,7 @@
 
 use crate::light::LightInfo;
 use crate::settings::{MIN_INTERVAL_CEILING_MS, MIN_INTERVAL_FLOOR_MS, Settings};
-use openrgb_plugin::ui::{Event, Form, Item, Row};
+use openrgb_plugin::ui::{Event, Form, Item, Row, Split};
 
 pub const URL: &str = "url";
 pub const TOKEN: &str = "token";
@@ -14,6 +14,11 @@ pub const AUTO_ENABLE: &str = "auto_enable";
 pub const SAVE: &str = "save";
 pub const STATUS: &str = "status";
 pub const LIGHTS: &str = "lights";
+/// Splitter between the Connection column and the Lights table.
+pub const COLUMNS: &str = "columns";
+
+/// Smallest widths of the Connection column and the Lights table.
+const MIN_COLUMNS: [u32; 2] = [260, 360];
 
 /// Copies the connection inputs of any tab event into `settings`.
 pub fn apply_inputs(settings: &mut Settings, event: &Event) {
@@ -161,14 +166,45 @@ fn connection_group(s: &Settings, status: &str) -> Item {
     }
 }
 
+/// Column widths to start with: the saved ones when complete (kept above the minimums), else
+/// none, so Qt sizes the columns from their contents.
+fn column_sizes(saved: &[u32]) -> Vec<u32> {
+    if saved.len() == MIN_COLUMNS.len() && saved.iter().all(|s| *s > 0) {
+        saved
+            .iter()
+            .zip(MIN_COLUMNS)
+            .map(|(s, m)| (*s).max(m))
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The column widths a `resized` event of the splitter reports, if there is one per column.
+pub fn resized(event: &Event) -> Option<Vec<u32>> {
+    let sizes: Vec<u32> = event
+        .value
+        .as_ref()?
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_u64().and_then(|s| u32::try_from(s).ok()))
+        .collect();
+    (sizes.len() == MIN_COLUMNS.len()).then_some(sizes)
+}
+
 pub fn build<'a>(
     settings: &Settings,
     status: &str,
     lights: impl IntoIterator<Item = &'a LightInfo>,
 ) -> Form {
-    // Settings on the left at their natural width, the light table takes the rest.
+    // Settings on the left, the light table on the right; the handle between them drags and
+    // the widths it rests at are kept in the settings.
     Form {
-        items: vec![Item::Columns {
+        items: vec![Item::Split(Split {
+            id: COLUMNS.into(),
+            sizes: column_sizes(&settings.tab_columns),
+            min_sizes: MIN_COLUMNS.to_vec(),
+            vertical: false,
             stretch: true,
             items: vec![
                 connection_group(settings, status),
@@ -199,7 +235,7 @@ pub fn build<'a>(
                     ],
                 },
             ],
-        }],
+        })],
     }
 }
 
@@ -213,6 +249,30 @@ mod tests {
             name: name.into(),
             ..LightInfo::default()
         }
+    }
+
+    #[test]
+    fn columns_split_and_keep_saved_sizes_above_the_minimum() {
+        let value = |s: &Settings| serde_json::to_value(build(s, "", [])).unwrap();
+        let fresh = value(&Settings::default());
+        let split = &fresh["items"][0];
+        assert_eq!(split["kind"], "split");
+        assert_eq!(split["id"], COLUMNS);
+        assert_eq!(
+            split["sizes"],
+            serde_json::json!([]),
+            "Qt sizes a fresh tab"
+        );
+        assert_eq!(split["items"][0]["title"], "Connection");
+        assert_eq!(split["items"][1]["title"], "Lights");
+        let saved = Settings {
+            tab_columns: vec![10, 900],
+            ..Settings::default()
+        };
+        assert_eq!(
+            value(&saved)["items"][0]["sizes"],
+            serde_json::json!([260, 900])
+        );
     }
 
     #[test]
