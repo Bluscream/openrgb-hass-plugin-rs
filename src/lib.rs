@@ -3,6 +3,7 @@
 //!
 //! Threads: OpenRGB calls `load`/`ui`/`on_ui_event` on its GUI thread and device handlers from
 //! any thread; the WebSocket client runs on its own thread and reports through [`Events`].
+//! Sensors of other plugins go out on a third thread ([`sensors`]).
 //! Lock order: `HassPlugin::client` is never taken while a client callback holds `State`, and
 //! the client is joined without holding `State`.
 
@@ -14,6 +15,7 @@ mod mapping;
 mod profile;
 mod protocol;
 mod queue;
+mod sensors;
 mod settings;
 mod tls;
 
@@ -24,6 +26,7 @@ use mapping::MappingOptions;
 use openrgb_plugin::ui::{Event, Form, Update};
 use openrgb_plugin::{Host, LogLevel, Plugin, PluginInfo, export_plugin};
 use queue::CommandQueue;
+use sensors::{Outcome, Registration, Sensors};
 use settings::Settings;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -41,6 +44,8 @@ struct State {
     devices: HashMap<String, LightDevice>,
     status: Status,
     status_text: String,
+    /// Last logged, so that a state is logged once
+    sensor_status: String,
 }
 
 impl Default for State {
@@ -52,6 +57,7 @@ impl Default for State {
             devices: HashMap::new(),
             status: Status::Stopped,
             status_text: "Not connected".into(),
+            sensor_status: String::new(),
         }
     }
 }
@@ -101,6 +107,9 @@ impl State {
         let Some(host) = self.host.clone() else {
             return;
         };
+        if self.settings.sensors_only {
+            self.lights.clear(); // also those that arrived while it was switched on
+        }
         let (lights, settings) = (&self.lights, &self.settings);
         self.devices.retain(|id, _| {
             let keep = lights.get(id).is_some_and(|l| settings.is_shown(l));
@@ -132,6 +141,11 @@ impl Events for Shared {
     fn status(&self, status: Status, text: &str) {
         let mut state = self.state();
         state.status = status;
+        let text = if status == Status::Stopped && state.settings.sensors_only {
+            form::SENSORS_ONLY_STATUS
+        } else {
+            text
+        };
         text.clone_into(&mut state.status_text);
         let level = if status == Status::AuthFailed {
             LogLevel::Error
@@ -192,9 +206,42 @@ impl Events for Shared {
     }
 }
 
+/// Takes what the sensor thread has to say.
+struct SensorOutcome(Arc<Shared>);
+
+impl Outcome for SensorOutcome {
+    fn registration(&self, registration: Option<Registration>) {
+        let mut state = self.0.state();
+        state.settings.registration = registration;
+        if let Some(host) = &state.host
+            && let Err(e) = host.save_settings(&state.settings)
+        {
+            log(
+                host,
+                LogLevel::Error,
+                &format!("Saving settings failed: {e}"),
+            );
+        }
+    }
+
+    fn status(&self, senders: &[String], status: &str, text: &str, registered: bool) {
+        let mut state = self.0.state();
+        let Some(host) = state.host.clone() else {
+            return;
+        };
+        if state.sensor_status != text {
+            text.clone_into(&mut state.sensor_status);
+            log(&host, LogLevel::Info, &format!("Sensors: {text}"));
+        }
+        drop(state);
+        sensors::report(&host, senders, status, text, registered);
+    }
+}
+
 struct HassPlugin {
     shared: Arc<Shared>,
     client: Mutex<Option<Client>>,
+    sensors: Mutex<Option<Sensors>>,
 }
 
 impl Default for HassPlugin {
@@ -205,6 +252,7 @@ impl Default for HassPlugin {
                 queue: Arc::new(CommandQueue::new(Settings::default().min_interval_ms)),
             }),
             client: Mutex::new(None),
+            sensors: Mutex::new(None),
         }
     }
 }
@@ -214,13 +262,21 @@ impl HassPlugin {
         self.client.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn sensors(&self) -> MutexGuard<'_, Option<Sensors>> {
+        self.sensors.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// (Re)connects with the current settings, or stops when they are incomplete.
     fn reconnect(&self, settings: &Settings) {
+        if let Some(sensors) = self.sensors().as_ref() {
+            sensors.set_server(settings.server());
+        }
         let client = self.client();
         let Some(client) = client.as_ref() else {
             return;
         };
         match settings.web_socket_url() {
+            _ if settings.sensors_only => client.stop(),
             Some(url) if settings.is_complete() => client.connect(Target {
                 url,
                 token: settings.access_token.clone(),
@@ -241,8 +297,14 @@ impl HassPlugin {
             let mut state = self.shared.state();
             let connection_changed = settings.server_url != state.settings.server_url
                 || settings.access_token != state.settings.access_token
-                || settings.verify_tls != state.settings.verify_tls;
-            state.settings = settings;
+                || settings.verify_tls != state.settings.verify_tls
+                || settings.sensors_only != state.settings.sensors_only;
+            // The sensor thread may have registered since `settings` was copied.
+            let registration = state.settings.registration.take();
+            state.settings = Settings {
+                registration,
+                ..settings
+            };
             if let Some(host) = &state.host
                 && let Err(e) = host.save_settings(&state.settings)
             {
@@ -260,7 +322,7 @@ impl HassPlugin {
                 device.set_options(options);
             }
             let reconnect = connection_changed || state.status != Status::Connected;
-            if !reconnect {
+            if !reconnect || state.settings.sensors_only {
                 state.sync_devices(&self.shared.queue);
             }
             reconnect.then(|| state.settings.clone())
@@ -314,13 +376,42 @@ impl Plugin for HassPlugin {
             Ok(client) => *self.client() = Some(client),
             Err(e) => log(&host, LogLevel::Error, &format!("Cannot start: {e}")),
         }
+        let outcome = SensorOutcome(Arc::clone(&self.shared));
+        match Sensors::spawn(settings.registration.clone(), outcome) {
+            Ok(sensors) => *self.sensors() = Some(sensors),
+            Err(e) => log(&host, LogLevel::Error, &format!("Cannot start: {e}")),
+        }
         self.reconnect(&settings);
     }
 
+    fn on_plugins_changed(&self) {
+        let Some(host) = self.shared.state().host.clone() else {
+            return;
+        };
+        if let Some(sensors) = self.sensors().as_ref() {
+            sensors.retain(&host.plugins());
+        }
+    }
+
+    fn on_message(&self, from: &str, topic: &str, data: serde_json::Value) {
+        if topic != sensors::TOPIC {
+            return;
+        }
+        if let Some(sensors) = self.sensors().as_ref()
+            && let Err(why) = sensors.receive(from, &data)
+        {
+            self.shared
+                .state()
+                .log(LogLevel::Warning, &format!("Message from {from}: {why}"));
+        }
+    }
+
     fn unload(&self) {
-        // Joined outside the state lock: the client thread may be waiting for it.
+        // Joined outside the state lock: the threads may be waiting for it.
         let client = self.client().take();
         drop(client);
+        let sensors = self.sensors().take();
+        drop(sensors);
         let mut state = self.shared.state();
         state.devices.clear(); // dropping a device removes it from OpenRGB
         state.lights.clear();

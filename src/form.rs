@@ -11,6 +11,10 @@ pub const SYNC: &str = "sync";
 pub const BLACK_OFF: &str = "black_off";
 pub const VERIFY_TLS: &str = "verify_tls";
 pub const AUTO_ENABLE: &str = "auto_enable";
+pub const SENSORS_ONLY: &str = "sensors_only";
+/// Status while [`SENSORS_ONLY`] is on.
+pub const SENSORS_ONLY_STATUS: &str =
+    "No lights: only the sensors of other OpenRGB plugins are sent.";
 pub const SAVE: &str = "save";
 pub const STATUS: &str = "status";
 pub const LIGHTS: &str = "lights";
@@ -42,6 +46,9 @@ pub fn apply_inputs(settings: &mut Settings, event: &Event) {
     }
     if let Some(v) = event.check(AUTO_ENABLE) {
         settings.auto_enable_new = v;
+    }
+    if let Some(v) = event.check(SENSORS_ONLY) {
+        settings.sensors_only = v;
     }
 }
 
@@ -153,6 +160,12 @@ fn connection_group(s: &Settings, status: &str) -> Item {
                 tooltip: "Untick to keep lights that newly appear in Home Assistant hidden \
                           until you tick them in the list."
                     .into(),
+            },
+            Item::Check {
+                id: SENSORS_ONLY.into(),
+                label: "Only send sensors of other plugins, add no lights".into(),
+                value: s.sensors_only,
+                tooltip: "For example the battery levels of the Battery Rust plugin".into(),
             },
             Item::Button {
                 id: SAVE.into(),

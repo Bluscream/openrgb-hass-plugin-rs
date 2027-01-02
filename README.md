@@ -66,6 +66,21 @@ Regenerate with `pwsh tools/screenshots.ps1` after a release build. It runs a se
   Assistant's OpenRGB integration created from OpenRGB devices (recognised through the entity registry; they would
   loop) start hidden but can be shown.
 
+## Sensors of other plugins
+
+Other Rust plugins can bring sensors into Home Assistant through this one, without a login of their own.
+The [battery plugin](https://github.com/Bluscream/openrgb-battery-plugin-rs) does, if you tick it there.
+
+- This PC is then registered once in Home Assistant's Mobile App integration, as the phone app does it, and
+  appears as the device "OpenRGB on <computer name>". A restart or reinstall uses the same device again. Give
+  your PCs different names: two with the same one would take the device from each other.
+- Home Assistant hands out a webhook id for it. Whoever has that id can change these sensors. It is stored in
+  `OpenRGB.json` next to the access token, and never logged.
+- Home Assistant also adds an empty device tracker to the person the access token belongs to.
+- If you delete the device in Home Assistant, it stays deleted until you ask for it again.
+- If you want only this and no lights in OpenRGB, tick "Only send sensors of other plugins, add no lights" and
+  click "Save & connect".
+
 ## Install
 
 **Install only one of the two plugins** (this one or the C++ one). Both would create a device for every light

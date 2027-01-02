@@ -2,6 +2,7 @@
 //! the C++ plugin, so an existing configuration carries over.
 
 use crate::light::LightInfo;
+use crate::sensors::{Registration, Server};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use url::Url;
@@ -19,6 +20,8 @@ pub struct Settings {
     pub server_url: String,
     /// Long-lived access token.
     pub access_token: String,
+    /// Only send the sensors of other plugins: no lights, no permanent connection.
+    pub sensors_only: bool,
     /// Per-light minimum time between commands.
     pub min_interval_ms: i64,
     /// Mirror changes made in Home Assistant into OpenRGB.
@@ -38,6 +41,9 @@ pub struct Settings {
     /// Tab layout: widths of the Connection and Lights columns, as last dragged; empty until
     /// the handle is first moved.
     pub tab_columns: Vec<u32>,
+    /// This PC in Home Assistant, once another plugin's sensors were sent there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration: Option<Registration>,
 }
 
 impl Default for Settings {
@@ -45,6 +51,7 @@ impl Default for Settings {
         Self {
             server_url: "http://homeassistant.local:8123".into(),
             access_token: String::new(),
+            sensors_only: false,
             min_interval_ms: 500,
             sync_from_hass: true,
             black_turns_off: true,
@@ -54,6 +61,7 @@ impl Default for Settings {
             auto_enable_new: true,
             known: BTreeSet::new(),
             tab_columns: Vec::new(),
+            registration: None,
         }
     }
 }
@@ -64,6 +72,7 @@ impl std::fmt::Debug for Settings {
         f.debug_struct("Settings")
             .field("server_url", &self.server_url)
             .field("access_token", &"<redacted>")
+            .field("sensors_only", &self.sensors_only)
             .field("min_interval_ms", &self.min_interval_ms)
             .field("sync_from_hass", &self.sync_from_hass)
             .field("black_turns_off", &self.black_turns_off)
@@ -73,6 +82,7 @@ impl std::fmt::Debug for Settings {
             .field("auto_enable_new", &self.auto_enable_new)
             .field("known", &self.known)
             .field("tab_columns", &self.tab_columns)
+            .field("registration", &self.registration)
             .finish()
     }
 }
@@ -136,6 +146,25 @@ impl Settings {
         Some(url)
     }
 
+    /// The server for plain HTTP requests, or `None` while the connection is not set up.
+    pub fn server(&self) -> Option<Server> {
+        if !self.is_complete() {
+            return None;
+        }
+        let mut url = self.web_socket_url()?;
+        let scheme = if url.scheme() == "wss" {
+            "https"
+        } else {
+            "http"
+        };
+        url.set_scheme(scheme).ok()?;
+        Some(Server {
+            url: url.as_str().strip_suffix("/api/websocket")?.to_owned(),
+            token: self.access_token.clone(),
+            verify_tls: self.verify_tls,
+        })
+    }
+
     pub fn is_complete(&self) -> bool {
         self.web_socket_url().is_some() && !self.access_token.is_empty()
     }
@@ -188,6 +217,7 @@ mod tests {
         let s = Settings {
             server_url: "http://192.168.2.4:8123".into(),
             access_token: "abc".into(),
+            sensors_only: false,
             min_interval_ms: 750,
             sync_from_hass: false,
             black_turns_off: false,
@@ -197,12 +227,13 @@ mod tests {
             auto_enable_new: false,
             known: ["light.a".into()].into(),
             tab_columns: vec![420, 900],
+            registration: None,
         };
         let json = serde_json::to_value(&s).unwrap();
         assert_eq!(
             json,
             json!({"server_url": "http://192.168.2.4:8123", "access_token": "abc",
-                   "min_interval_ms": 750, "sync_from_hass": false, "black_turns_off": false,
+                   "sensors_only": false, "min_interval_ms": 750, "sync_from_hass": false, "black_turns_off": false,
                    "verify_tls": false,
                    "excluded": ["light.a", "light.b"], "included": ["light.group"],
                    "auto_enable_new": false, "known": ["light.a"], "tab_columns": [420, 900]})
@@ -311,6 +342,19 @@ mod tests {
         s.set_shown(&fresh, true);
         assert!(!s.adopt_new_lights([&fresh]));
         assert!(s.is_shown(&fresh));
+    }
+
+    #[test]
+    fn http_server() {
+        let mut s = Settings {
+            server_url: "https://x.org/ha/?a".into(),
+            ..Settings::default()
+        };
+        assert!(s.server().is_none(), "no token");
+        s.access_token = "t".into();
+        assert_eq!(s.server().unwrap().url, "https://x.org/ha");
+        s.server_url = "ws://192.0.2.4:8123".into();
+        assert_eq!(s.server().unwrap().url, "http://192.0.2.4:8123");
     }
 
     #[test]

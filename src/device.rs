@@ -20,6 +20,7 @@ fn spec(info: &LightInfo) -> DeviceSpec {
             led_names: vec![info.name.clone()],
             ..ZoneSpec::single("Light")
         }],
+        ..DeviceSpec::default()
     }
 }
 
